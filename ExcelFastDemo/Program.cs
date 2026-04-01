@@ -1,0 +1,18 @@
+﻿using ExcelFast;
+
+using ExcelDocument document = new ExcelDocument("test.xlsx");
+document.Worksheets["Sheet1"]["A4"] = 55;
+document.Worksheets["Sheet1"]["A5"] = document.Worksheets["Sheet1"]["A4"];
+document.Worksheets["Sheet1"]["B5"] = "Boobies!";
+document.Worksheets["Sheet1"][6] = document.Worksheets["Sheet1"][5];
+ExcelWorksheet sheet2;
+if (!document.Worksheets.Any(ws => ws.Name == "Sheet2"))
+{
+    sheet2 = document.Worksheets.Add("Sheet2");
+}
+else
+{
+    sheet2 = document.Worksheets["Sheet2"];
+}
+sheet2["A1"] = "Hello, World!";
+Console.WriteLine(document.Worksheets["Sheet1"]["A5"] < 100);

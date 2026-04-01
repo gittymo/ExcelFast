@@ -1,0 +1,7 @@
+.github/
+.vscode/
+ExcelFast/bin/
+ExcelFast/obj/
+ExcelFastDemo/bin/
+ExcelFastDemo/obj/
+test.xlsx

@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="ExcelFast/ExcelFast.csproj" />
+  <Project Path="ExcelFastDemo/ExcelFastDemo.csproj" />
+</Solution>

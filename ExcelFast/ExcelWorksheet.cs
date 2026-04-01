@@ -1,0 +1,154 @@
+namespace ExcelFast;
+
+using System.Linq;
+using DocumentFormat.OpenXml.Spreadsheet;
+using DocumentFormat.OpenXml.Packaging;
+
+public sealed class ExcelWorksheet
+{
+    public ExcelWorksheet(ExcelDocument doc, Sheet sheet, WorksheetPart worksheetPart)
+    {
+        ArgumentNullException.ThrowIfNull(doc);
+        ArgumentNullException.ThrowIfNull(sheet);
+        ArgumentNullException.ThrowIfNull(worksheetPart);
+
+        _document = doc;
+        _name = sheet.Name!;
+        _worksheetPart = worksheetPart;
+        _sheet = sheet;
+
+        _worksheet = worksheetPart.Worksheet ?? throw new InvalidOperationException("The worksheet part does not contain a worksheet.");
+        _sheetData = _worksheet.GetFirstChild<SheetData>() ?? throw new InvalidOperationException("The worksheet does not contain any sheet data.");
+        
+        _rows = new ExcelRows(this);
+    }
+
+    public ExcelWorksheet(ExcelDocument doc, string name)
+    {
+        ArgumentNullException.ThrowIfNull(doc);
+        if (!IsValidWorksheetName(name, doc.Worksheets)) throw new ArgumentException($"Invalid worksheet name: '{name}'.", nameof(name));
+
+        _document = doc;
+        _name = name;
+
+        // Create a new worksheet part and add it to the document.
+        _worksheetPart = doc._spreadsheetDocument!.WorkbookPart!.AddNewPart<WorksheetPart>();
+        _worksheet = new Worksheet();
+        _sheetData = new SheetData();
+        _worksheet.AppendChild(_sheetData);
+        _worksheetPart.Worksheet = _worksheet;
+
+        // Create a new sheet and add it to the workbook.
+        uint sheetId = doc.Worksheets.Count > 0 ? doc.Worksheets.Max(ws => ws._sheet.SheetId!.Value) + 1 : 1;
+        _sheet = new Sheet() { Name = name, SheetId = sheetId, Id = doc._spreadsheetDocument!.WorkbookPart!.GetIdOfPart(_worksheetPart) };
+        doc._spreadsheetDocument!.WorkbookPart!.Workbook!.Sheets!.AppendChild(_sheet);
+
+        _rows = new ExcelRows(this);
+    }
+
+    public string Name => _name;
+
+    /// <summary>
+    /// Determines if the provided worksheet name is valid according to Excel's naming rules and that the name does not conflict with
+    /// existing worksheets in the document.
+    /// </summary>
+    /// <param name="name">The name of the worksheet to validate.</param>
+    /// <param name="worksheets">The collection of existing worksheets in the document.</param>
+    /// <param name="checkExistingNames">Whether to check if the name already exists in the document.</param>
+    /// <returns>True if the name is valid; otherwise, false.</returns>
+    internal static bool IsValidWorksheetName(string name, ExcelWorksheets worksheets, bool checkExistingNames = true)
+    {
+        // Check if the name is null, empty, or whitespace.
+        if (string.IsNullOrWhiteSpace(name)) return false;
+
+        // Check if the name is longer than 31 characters.
+        if (name.Length > 31) return false;
+
+        // Check if the name is 'History' or 'My Data' (case-insensitive).
+        if (string.Equals(name, "History", StringComparison.OrdinalIgnoreCase) || string.Equals(name, "My Data", StringComparison.OrdinalIgnoreCase)) return false;
+
+        // Check if the name contains any of the following characters: \ / ? * [ ] :
+        if (name.IndexOfAny(new char[] { '\\', '/', '?', '*', '[', ']', ':' }) >= 0) return false;
+
+        // Check if the name starts or ends with an apostrophe, or contains consecutive apostrophes.
+        if (name.StartsWith("'") || name.EndsWith("'") || name.Contains("''")) return false;
+
+        // Check if the name is already used by another worksheet in the same document.
+        if (checkExistingNames && worksheets.Any(ws => ws.Name == name)) return false;
+
+        return true;
+    }
+    
+    public ExcelDocument Document => _document;
+
+    public ExcelRows Rows => _rows;
+
+    public ExcelRow this[int rowIndex]
+    {
+        get => _rows[rowIndex];
+        set => _rows[rowIndex] = value;
+    }
+
+    public dynamic this[string cellReference]
+    {
+        get
+        {
+            return GetOrCreateCell(cellReference);
+        }
+        set
+        {
+            GetOrCreateCell(cellReference).Set(value);
+        }
+    }
+
+    private ExcelCell GetOrCreateCell(string cellReference)
+    {
+        if (string.IsNullOrWhiteSpace(cellReference))
+        {
+            throw new ArgumentException("Cell reference cannot be null, empty, or whitespace.", nameof(cellReference));
+        }
+
+        ExcelCellReference parsedReference = new ExcelCellReference(cellReference);
+        if (parsedReference.SheetName is not null && !string.Equals(parsedReference.SheetName, Name, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new ArgumentException($"Cell reference '{cellReference}' points to worksheet '{parsedReference.SheetName}', but this worksheet is '{Name}'.", nameof(cellReference));
+        }
+
+        string normalizedReference = $"{parsedReference.ColumnName}{parsedReference.RowIndex}";
+        if (_cellCache.TryGetValue(normalizedReference, out ExcelCell? cachedCell))
+        {
+            return cachedCell;
+        }
+
+        ExcelRow row = _rows[parsedReference.RowIndex];
+        ExcelCell? existingCell = row.Cells.FirstOrDefault(c => c.CellReference.ColumnIndex == parsedReference.ColumnIndex);
+        if (existingCell != null)
+        {
+            _cellCache[normalizedReference] = existingCell;
+            return existingCell;
+        }
+
+        ExcelCell newCell = new ExcelCell(row, normalizedReference);
+        row.Cells.Add(newCell);
+        _cellCache[normalizedReference] = newCell;
+        return newCell;
+    }
+
+    internal void Save()
+    {
+        // Call the Save method on each ExcelRow object to save any changes back to the underlying OpenXML Row objects.
+        _rows.Save();
+        // Finally, save the worksheet itself to ensure all changes are persisted back to the underlying OpenXML objects.
+        _worksheet.Save();
+    }
+    private string _name;
+
+    internal readonly ExcelRows _rows;
+    
+    private ExcelDocument _document;
+    internal WorksheetPart _worksheetPart;
+    internal Worksheet _worksheet;
+    internal Sheet _sheet;
+    internal SheetData _sheetData;
+    internal Dictionary <string, ExcelCell> _cellCache = new Dictionary<string, ExcelCell>();
+}
