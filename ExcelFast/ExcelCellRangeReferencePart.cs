@@ -11,10 +11,17 @@ public sealed class ExcelCellRangeReferencePart : ExcelFormulaPartBase
     {
         ArgumentNullException.ThrowIfNull(value);
         Value = value;
-        RangeReference = new ExcelCellRangeReference(value);
+    }
+
+    public ExcelCellRangeReferencePart(string value, ExcelWorksheet worksheet)
+    {
+        ArgumentNullException.ThrowIfNull(value);
+        ArgumentNullException.ThrowIfNull(worksheet);
+        RangeReference = ExcelCellRangeReference.GetExcelCellRangeReference(value, worksheet);
+        Value = RangeReference.RangeReference;
     }
 
     public override string Value { get; }
 
-    public ExcelCellRangeReference RangeReference { get; }
+    public ExcelCellRangeReference? RangeReference { get; }
 }

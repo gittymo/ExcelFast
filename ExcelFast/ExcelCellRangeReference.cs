@@ -2,9 +2,36 @@ namespace ExcelFast;
 
 public sealed class ExcelCellRangeReference
 {
-    public ExcelCellRangeReference(string rangeReference)
+    public ExcelCellRangeReference(ExcelCell startCell, ExcelCell endCell)
+    {
+        ArgumentNullException.ThrowIfNull(startCell);
+        ArgumentNullException.ThrowIfNull(endCell);
+        if (!string.Equals(startCell.CellReference.SheetName, endCell.CellReference.SheetName, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new ArgumentException("Start and end cells must be on the same sheet.");
+        }
+
+        StartReference = startCell.CellReference;
+        EndReference = endCell.CellReference;
+        RangeReference = $"{StartReference.ToString()}:{EndReference.ToString()}";
+
+        // Next we want to create column-based lists of cells in the range for ease of access for functions like VLOOKUP. We iterate column by column, then row by row, to ensure that cells are created in the same order they would be if accessed via the indexer on ExcelWorksheet.
+        for (int col = StartReference.ColumnIndex; col <= EndReference.ColumnIndex; col++)
+        {
+            List<ExcelCell> cellsInColumn = new List<ExcelCell>();
+            for (int row = StartReference.RowIndex; row <= EndReference.RowIndex; row++)
+            {
+                ExcelCell cell = startCell.Worksheet.GetOrCreateCell(col, row);
+                cellsInColumn.Add(cell);
+            }
+            _cellsInRange.Add(cellsInColumn);
+        }
+    }
+
+    public static ExcelCellRangeReference GetExcelCellRangeReference(string rangeReference, ExcelWorksheet worksheet)
     {
         ArgumentNullException.ThrowIfNull(rangeReference);
+        ArgumentNullException.ThrowIfNull(worksheet);
         string trimmedRangeReference = rangeReference.Trim();
         string[] parts = trimmedRangeReference.Split(':', 2);
         if (parts.Length != 2 || string.IsNullOrWhiteSpace(parts[0]) || string.IsNullOrWhiteSpace(parts[1]))
@@ -12,7 +39,7 @@ public sealed class ExcelCellRangeReference
             throw new ArgumentException($"Invalid range reference: '{rangeReference}'.", nameof(rangeReference));
         }
 
-        StartReference = new ExcelCellReference(parts[0]);
+        ExcelCellReference StartReference = ExcelCellReference.GetExcelCellReference(parts[0].Trim(), worksheet);
 
         string endReferenceText = parts[1].Trim();
         if (StartReference.SheetName is not null && endReferenceText.IndexOf('!') < 0)
@@ -23,13 +50,13 @@ public sealed class ExcelCellRangeReference
             endReferenceText = $"{sheetPrefix}!{endReferenceText}";
         }
 
-        EndReference = new ExcelCellReference(endReferenceText);
-        if (!string.Equals(StartReference.SheetName, EndReference.SheetName, StringComparison.OrdinalIgnoreCase))
+        ExcelCellReference EndReference = ExcelCellReference.GetExcelCellReference(endReferenceText, worksheet);
+        if (!string.IsNullOrWhiteSpace(EndReference.SheetName) && !string.Equals(StartReference.SheetName, EndReference.SheetName, StringComparison.OrdinalIgnoreCase))
         {
             throw new ArgumentException($"Invalid range reference: '{rangeReference}'. Start and end references must use the same sheet.", nameof(rangeReference));
         }
 
-        RangeReference = trimmedRangeReference;
+        return new ExcelCellRangeReference(StartReference.Cell, EndReference.Cell);
     }
 
     bool IsInRange(ExcelCellReference cellReference)
@@ -40,18 +67,65 @@ public sealed class ExcelCellRangeReference
                cellReference.ColumnIndex <= EndReference.ColumnIndex;
     }
 
-    bool IsInRange(ExcelCell cell)
+    public bool IsInRange(ExcelCell cell)
     {
         return IsInRange(cell.CellReference);
     }
 
-    bool IsInRange(string cellReference)
+    public bool IsInRange(string cellReference, ExcelWorksheet worksheet)
     {
-        return IsInRange(new ExcelCellReference(cellReference));
+        return IsInRange(ExcelCellReference.GetExcelCellReference(cellReference, worksheet));
+    }
+
+    public void Set(dynamic value)
+    {
+        foreach (List<ExcelCell?> columnCells in _cellsInRange)
+        {
+            foreach (ExcelCell? cell in columnCells)
+            {
+                cell?.Set(value);
+            }
+        }
+    }
+
+    public void RemoveCell(ExcelCell cellToRemove)
+    {
+        if (IsInRange(cellToRemove)) {
+            foreach (List<ExcelCell?> columnCells in _cellsInRange)
+            {
+                for (int i = 0; i < columnCells.Count; i++)
+                {
+                    if (ReferenceEquals(columnCells[i], cellToRemove))
+                    {
+                        columnCells[i] = null;
+                        return;
+                    }
+                }
+            }
+        }
+    }
+
+    public void AddCell(ExcelCell cellToAdd)
+    {
+        if (IsInRange(cellToAdd))
+        {
+            foreach (List<ExcelCell?> columnCells in _cellsInRange)
+            {
+                for (int i = 0; i < columnCells.Count; i++)
+                {
+                    if (columnCells[i] == null)
+                    {
+                        columnCells[i] = cellToAdd;
+                        return;
+                    }
+                }
+            }
+        }
     }
 
     public string RangeReference { get; }
     public ExcelCellReference StartReference { get; }
     public ExcelCellReference EndReference { get; }
     public bool IsRange => RangeReference.Contains(':');
+    private List<List<ExcelCell?>> _cellsInRange = new List<List<ExcelCell?>>();
 }

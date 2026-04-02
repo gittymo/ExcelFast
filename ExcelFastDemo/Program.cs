@@ -5,6 +5,7 @@ document.Worksheets["Sheet1"]["A4"] = 55;
 document.Worksheets["Sheet1"]["A5"] = document.Worksheets["Sheet1"]["A4"];
 document.Worksheets["Sheet1"]["B5"] = "Boobies!";
 document.Worksheets["Sheet1"][6] = document.Worksheets["Sheet1"][5];
+document.Worksheets["Sheet1"]["B1:C3"] = "Range Value";
 ExcelWorksheet sheet2;
 if (!document.Worksheets.Any(ws => ws.Name == "Sheet2"))
 {

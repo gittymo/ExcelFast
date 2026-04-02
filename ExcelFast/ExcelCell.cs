@@ -12,38 +12,18 @@ public sealed class ExcelCell
         _worksheet = row.Worksheet ?? throw new ArgumentNullException(nameof(row.Worksheet));
         _row = row ?? throw new ArgumentNullException(nameof(row));
         _cell = cell ?? throw new ArgumentNullException(nameof(cell));
-
-        // Get the cell reference.
-        if (cell.CellReference == null)
-        {
-            throw new InvalidOperationException("The cell does not have a cell reference.");
-        } else {
-            _cellReference = new ExcelCellReference(cell.CellReference!, this);
-            if (_cellReference.RowIndex == 0 || _cellReference.RowIndex != row.RowIndex)
-            {
-                throw new InvalidOperationException($"Invalid cell reference '{cell.CellReference}'.");
-            }
-            
-        }
-
+        _cellReference = new ExcelCellReference(this);
         (_value, _sharedStringIndex) = _row.Worksheet.Document.SharedStrings.RegisterValue(this);
-
         _formula = cell.CellFormula != null ? new ExcelFormula(this) : null;
-    }
 
-    public ExcelCell(ExcelRow row, string cellReference, string? value = null, ExcelFormula? formula = null)
-    {
-        _worksheet = row.Worksheet ?? throw new ArgumentNullException(nameof(row.Worksheet));
-        _row = row ?? throw new ArgumentNullException(nameof(row));
-        _cellReference = new ExcelCellReference(cellReference);
-        if (_cellReference.RowIndex == 0 || _cellReference.RowIndex != row.RowIndex)
+        // If this cell is within an existing range reference in the worksheet, we need to add it to the list of cells in that range reference so that it can be properly updated if the range reference is modified. We can do this by iterating through all the range references in the worksheet and checking if this cell is in any of the ranges, and if so, we can add it to the list of cells.
+        foreach (ExcelCellRangeReference range in _worksheet._rangeCache.Values)
         {
-            throw new InvalidOperationException($"Invalid cell reference '{cellReference}'.");
+            if (range.IsInRange(this))
+            {
+                range.AddCell(this);
+            }
         }
-        _cell = null;
-        _formula = formula;
-
-        (_value, _sharedStringIndex) = _row.Worksheet.Document.SharedStrings.RegisterValue(this, value);
     }
 
     public ExcelWorksheet Worksheet => _worksheet;
@@ -114,6 +94,19 @@ public sealed class ExcelCell
             if (value == _formula) return;
             _formula = value;
         }
+    }
+
+    public void Delete()
+    {
+        _row.Cells.Remove(this);
+        _worksheet._cellCache.Remove($"{_cellReference.ColumnName}{_cellReference.RowIndex}");
+        // We also need to go through the cell range references in the worksheet and remove any references to this cell, since it is being deleted. We can do this by iterating through all the ranges in the worksheet and checking if this cell is in any of the ranges, and if so, we can remove it from the range.
+        foreach (ExcelCellRangeReference range in _worksheet._rangeCache.Values)        {
+            if (range.IsInRange(this))            {
+                range.RemoveCell(this);
+            }
+        }
+        _cell = null;
     }
 
     internal void Save()

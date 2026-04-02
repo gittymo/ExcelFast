@@ -1,3 +1,7 @@
+using System.Text;
+using System.Text.RegularExpressions;
+using DocumentFormat.OpenXml.Presentation;
+
 namespace ExcelFast;
 
 public sealed class ExcelCellReference
@@ -5,124 +9,68 @@ public sealed class ExcelCellReference
     private const int MaxExcelRows = 1_048_576;
     private const int MaxExcelColumns = 16_384;
 
-    public ExcelCellReference(string cellReference, ExcelCell? cell = null)
+    public ExcelCellReference(ExcelCell? cell = null)
+    {
+        Cell = cell ?? throw new ArgumentNullException(nameof(cell));
+        Match match = cellRefRegex.Match(cell._cell!.CellReference!);
+        if (!match.Success)
+        {
+            throw new ArgumentException($"Invalid cell reference: '{cell._cell!.CellReference!}'.", nameof(cell));
+        }
+
+        string parsedSheetName = match.Groups["sheet"].Value;
+        SheetName = string.IsNullOrWhiteSpace(parsedSheetName) ? null : parsedSheetName;
+        ColumnName = match.Groups["column"].Value;
+        ColumnIndex = ColumnIndexFromName(ColumnName);
+        RowIndex = int.Parse(match.Groups["row"].Value);
+        StaticColumn = match.Groups["statcol"].Success;
+        StaticRow = match.Groups["statrow"].Success;
+        
+        if (RowIndex < 1 || RowIndex > MaxExcelRows)
+        {
+            throw new ArgumentOutOfRangeException(nameof(cell), $"Row index must be between 1 and {MaxExcelRows}.");
+        }
+        if (ColumnIndex < 1 || ColumnIndex > MaxExcelColumns)
+        {            
+            throw new ArgumentOutOfRangeException(nameof(cell), $"Column index must be between 1 and {MaxExcelColumns}.");
+        }
+    }
+
+    public static ExcelCellReference GetExcelCellReference(string cellReference, ExcelWorksheet worksheet)
     {
         ArgumentNullException.ThrowIfNull(cellReference);
-        if (!TryParseCore(cellReference, out string? columnName, out int columnIndex, out int rowIndex, out string? sheetName))
+        ArgumentNullException.ThrowIfNull(worksheet);
+
+        Match match = cellRefRegex.Match(cellReference);
+        if (!match.Success)
         {
             throw new ArgumentException($"Invalid cell reference: '{cellReference}'.", nameof(cellReference));
         }
 
-        ColumnName = ColumnNameFromIndex(columnIndex);
-        ColumnIndex = columnIndex;
-        RowIndex = rowIndex;
-        SheetName = sheetName;
-        Cell = cell;
+        string columnName = match.Groups["column"].Value;
+        int rowIndex = int.Parse(match.Groups["row"].Value);
+        string parsedSheetName = match.Groups["sheet"].Value;
+        string sheetName = string.IsNullOrWhiteSpace(parsedSheetName) ? worksheet.Name : parsedSheetName;
+
+        worksheet = worksheet.Document.Worksheets[sheetName] ?? 
+            throw new ArgumentException($"Worksheet '{sheetName}' not found in the document.", nameof(worksheet));
+
+        if (rowIndex < 1 || rowIndex > MaxExcelRows)
+        {
+            throw new ArgumentOutOfRangeException(nameof(cellReference), $"Row index must be between 1 and {MaxExcelRows}.");
+        }
+        
+        int columnIndex = ColumnIndexFromName(columnName);
+        if (columnIndex < 1 || columnIndex > MaxExcelColumns)
+        {
+            throw new ArgumentOutOfRangeException(nameof(cellReference), $"Column index must be between 1 and {MaxExcelColumns}.");
+        }
+
+        ExcelCell cell = worksheet.GetOrCreateCell(columnIndex, rowIndex);
+        return new ExcelCellReference(cell);
     }
 
-    public ExcelCellReference(int columnIndex, int rowIndex, ExcelCell? cell = null)
-    {
-        if (columnIndex <= 0 || columnIndex > MaxExcelColumns)
-        {
-            throw new ArgumentOutOfRangeException(nameof(columnIndex), $"Column index must be between 1 and {MaxExcelColumns}.");
-        }
-        if (rowIndex <= 0 || rowIndex > MaxExcelRows)
-        {
-            throw new ArgumentOutOfRangeException(nameof(rowIndex), $"Row index must be between 1 and {MaxExcelRows}.");
-        }
-        ColumnName = ColumnNameFromIndex((int)columnIndex);
-        ColumnIndex = columnIndex;
-        RowIndex = rowIndex;
-        Cell = cell;
-    }
-    
-    public static bool TryParse(string cellReference, out ExcelCellReference result)
-    {
-        if (!TryParseCore(cellReference, out string? columnName, out int columnIndex, out int rowIndex, out string? sheetName))
-        {
-            result = null!;
-            return false;
-        }
-
-        result = new ExcelCellReference(columnIndex, rowIndex) { SheetName = sheetName };
-        return true;
-    }
-
-    private static bool TryParseCore(string cellReference, out string? columnName, out int columnIndex, out int rowIndex, out string? sheetName)
-    {
-        columnName = null;
-        columnIndex = 0;
-        rowIndex = 0;
-        sheetName = null;
-
-        if (string.IsNullOrWhiteSpace(cellReference))
-        {
-            return false;
-        }
-
-        string trimmed = cellReference.Trim();
-
-        // Sheet prefix: 'Sheet Name'!CellRef  or  SheetName!CellRef
-        int bangIndex = trimmed.IndexOf('!');
-        if (bangIndex > 0)
-        {
-            string rawSheet = trimmed.Substring(0, bangIndex).Trim();
-            if (rawSheet.Length >= 2 && rawSheet[0] == '\'' && rawSheet[rawSheet.Length - 1] == '\'')
-            {
-                rawSheet = rawSheet.Substring(1, rawSheet.Length - 2);
-            }
-            sheetName = rawSheet.Length > 0 ? rawSheet : null;
-            trimmed = trimmed.Substring(bangIndex + 1).Trim();
-        }
-
-        string reference = trimmed.ToUpperInvariant();
-
-        // A1 format: Column letters followed by row numbers (e.g., A1, B2, AA10).
-        var a1Match = System.Text.RegularExpressions.Regex.Match(reference, @"^([A-Z]{1,3})([1-9][0-9]{0,6})$");
-        if (a1Match.Success)
-        {
-            columnName = a1Match.Groups[1].Value;
-
-            foreach (char c in columnName)
-            {
-                columnIndex = columnIndex * 26 + (int)(c - 'A' + 1);
-            }
-
-            if (columnIndex == 0 || columnIndex > MaxExcelColumns)
-            {
-                return false;
-            }
-
-            if (!int.TryParse(a1Match.Groups[2].Value, out rowIndex) || rowIndex == 0 || rowIndex > MaxExcelRows)
-            {
-                return false;
-            }
-
-            return true;
-        }
-
-        // R1C1 format: Row and column numbers prefixed with 'R' and 'C' (e.g., R1C1, R2C3).
-        var r1c1Match = System.Text.RegularExpressions.Regex.Match(reference, @"^R([1-9][0-9]{0,6})C([1-9][0-9]{0,4})$");
-        if (!r1c1Match.Success)
-        {
-            return false;
-        }
-
-        if (!int.TryParse(r1c1Match.Groups[1].Value, out rowIndex) || rowIndex == 0 || rowIndex > MaxExcelRows)
-        {
-            return false;
-        }
-
-        if (!int.TryParse(r1c1Match.Groups[2].Value, out columnIndex) || columnIndex == 0 || columnIndex > MaxExcelColumns)
-        {
-            return false;
-        }
-
-        columnName = ColumnNameFromIndex(columnIndex);
-        return true;
-    }
-
-    private static string ColumnNameFromIndex(int columnIndex)
+    public static string ColumnNameFromIndex(int columnIndex)
     {
         string columnName = string.Empty;
         int index = columnIndex;
@@ -137,7 +85,7 @@ public sealed class ExcelCellReference
         return columnName;
     }
 
-    private static int ColumnIndexFromName(string columnName)
+    public static int ColumnIndexFromName(string columnName)
     {
         int columnIndex = 0;
         foreach (char c in columnName)
@@ -153,15 +101,22 @@ public sealed class ExcelCellReference
 
     public override string ToString()
     {
-        if (SheetName is null)
+        StringBuilder sb = new StringBuilder();
+        if (!string.IsNullOrEmpty(SheetName))
         {
-            return $"{ColumnName}{RowIndex}";
+            if (SheetName.IndexOfAny(new[] { ' ', '!', '\'' }) >= 0)
+            {
+                sb.Append('\'').Append(SheetName.Replace("'", "''")).Append('\'').Append('!');
+            }
+            else            {
+                sb.Append(SheetName).Append('!');
+            }
         }
-
-        string sheetPart = SheetName.IndexOfAny(new[] { ' ', '!', '\'' }) >= 0
-            ? $"'{SheetName}'"
-            : SheetName;
-        return $"{sheetPart}!{ColumnName}{RowIndex}";
+        if (StaticColumn) sb.Append('$');
+        sb.Append(ColumnName);
+        if (StaticRow) sb.Append('$');
+        sb.Append(RowIndex);
+        return sb.ToString();
     }
 
     public override bool Equals(object? obj)
@@ -206,10 +161,14 @@ public sealed class ExcelCellReference
     }
 
     public string? Value => Cell?.Value?.ToString();
-
     public string? SheetName { get; private set; }
     public string ColumnName { get; }
     public int ColumnIndex { get; }
     public int RowIndex { get; }
-    public ExcelCell? Cell { get; }
+    public bool StaticRow { get; }
+    public bool StaticColumn { get; }
+
+    public ExcelCell Cell { get; }
+
+    private static readonly Regex cellRefRegex = new Regex(@"^(?:(?<sheet>[^!]+)!)?(?<statcol>\$)?(?<column>[A-Z]+)(?<statrow>\$)?(?<row>\d+)$", RegexOptions.IgnoreCase);
 }

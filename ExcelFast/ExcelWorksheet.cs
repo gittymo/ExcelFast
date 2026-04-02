@@ -93,10 +93,33 @@ public sealed class ExcelWorksheet
     {
         get
         {
+            // Determine if the cell reference is a range reference (contains a colon) or a single cell reference, and return the appropriate object.
+            if (cellReference.Contains(':'))            {
+                return GetOrCreateRange(cellReference);
+            }
             return GetOrCreateCell(cellReference);
         }
         set
         {
+            // Determine if the cell reference is a range reference (contains a colon) or a single cell reference, and set the value on the appropriate object.
+            if (cellReference.Contains(':'))            {
+                GetOrCreateRange(cellReference).Set(value);
+                return;
+            }
+            GetOrCreateCell(cellReference).Set(value);
+        }
+    }
+
+    public dynamic this[string columnName, int rowIndex]
+    {
+        get
+        {
+            string cellReference = $"{columnName}{rowIndex}";
+            return GetOrCreateCell(cellReference);
+        }
+        set
+        {
+            string cellReference = $"{columnName}{rowIndex}";
             GetOrCreateCell(cellReference).Set(value);
         }
     }
@@ -108,27 +131,60 @@ public sealed class ExcelWorksheet
             throw new ArgumentException("Cell reference cannot be null, empty, or whitespace.", nameof(cellReference));
         }
 
-        ExcelCellReference parsedReference = new ExcelCellReference(cellReference);
+        ExcelCellReference parsedReference = ExcelCellReference.GetExcelCellReference(cellReference, this);
         if (parsedReference.SheetName is not null && !string.Equals(parsedReference.SheetName, Name, StringComparison.OrdinalIgnoreCase))
         {
             throw new ArgumentException($"Cell reference '{cellReference}' points to worksheet '{parsedReference.SheetName}', but this worksheet is '{Name}'.", nameof(cellReference));
         }
 
-        string normalizedReference = $"{parsedReference.ColumnName}{parsedReference.RowIndex}";
+        return parsedReference.Cell;
+    }
+
+    private ExcelCellRangeReference GetOrCreateRange(string rangeReference)
+    {
+        if (string.IsNullOrWhiteSpace(rangeReference))
+        {
+            throw new ArgumentException("Range reference cannot be null, empty, or whitespace.", nameof(rangeReference));
+        }
+
+        if (_rangeCache.TryGetValue(rangeReference, out ExcelCellRangeReference? cachedRange))
+        {
+            return cachedRange;
+        }
+
+        ExcelCellRangeReference newRange = ExcelCellRangeReference.GetExcelCellRangeReference(rangeReference, this);
+        _rangeCache[rangeReference] = newRange;
+        return newRange;
+    }
+
+    internal ExcelCell GetOrCreateCell(int columnIndex, int rowIndex)
+    {
+        if (columnIndex < 1 || columnIndex > 16_384)
+        {
+            throw new ArgumentOutOfRangeException(nameof(columnIndex), $"Column index must be between 1 and 16,384.");
+        }
+        if (rowIndex < 1 || rowIndex > 1_048_576)
+        {
+            throw new ArgumentOutOfRangeException(nameof(rowIndex), $"Row index must be between 1 and 1,048,576.");
+        }
+
+        string columnName = ExcelCellReference.ColumnNameFromIndex(columnIndex);
+        string normalizedReference = $"{columnName}{rowIndex}";
+
         if (_cellCache.TryGetValue(normalizedReference, out ExcelCell? cachedCell))
         {
             return cachedCell;
         }
 
-        ExcelRow row = _rows[parsedReference.RowIndex];
-        ExcelCell? existingCell = row.Cells.FirstOrDefault(c => c.CellReference.ColumnIndex == parsedReference.ColumnIndex);
+        ExcelRow row = _rows[rowIndex];
+        ExcelCell? existingCell = row.Cells.FirstOrDefault(c => c.CellReference.ColumnIndex == columnIndex);
         if (existingCell != null)
         {
             _cellCache[normalizedReference] = existingCell;
             return existingCell;
         }
 
-        ExcelCell newCell = new ExcelCell(row, normalizedReference);
+        ExcelCell newCell = new ExcelCell(row, new Cell { CellReference = normalizedReference });
         row.Cells.Add(newCell);
         _cellCache[normalizedReference] = newCell;
         return newCell;
@@ -150,5 +206,6 @@ public sealed class ExcelWorksheet
     internal Worksheet _worksheet;
     internal Sheet _sheet;
     internal SheetData _sheetData;
-    internal Dictionary <string, ExcelCell> _cellCache = new Dictionary<string, ExcelCell>();
+    internal Dictionary <string, ExcelCell> _cellCache = new Dictionary<string, ExcelCell>(StringComparer.OrdinalIgnoreCase);
+    internal Dictionary<string, ExcelCellRangeReference> _rangeCache = new Dictionary<string, ExcelCellRangeReference>(StringComparer.OrdinalIgnoreCase);
 }

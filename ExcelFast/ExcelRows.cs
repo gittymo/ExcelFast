@@ -40,10 +40,10 @@ public sealed class ExcelRows
                 throw new ArgumentException("Row index must be greater than zero.", nameof(rowIndex));
             }
 
-            if (!_rowCache.TryGetValue((uint)rowIndex, out ExcelRow? result))
+            if (!_rowCache.TryGetValue(rowIndex, out ExcelRow? result))
             {
                 result = new ExcelRow(_worksheet, new Row() { RowIndex = (uint)rowIndex });
-                _rowCache[(uint)rowIndex] = result;
+                _rowCache[rowIndex] = result;
             }
             return result;
         }
@@ -66,21 +66,25 @@ public sealed class ExcelRows
             throw new ArgumentException("Row index must be greater than zero.", nameof(rowIndex));
         }
 
-        if (_rowCache.TryGetValue((uint)rowIndex, out ExcelRow? row))
+        if (_rowCache.TryGetValue(rowIndex, out ExcelRow? row))
         {
+            foreach (ExcelCell cell in row.Cells)
+            {
+                cell.Delete();
+            }
             row.Dispose();
-            _rowCache.Remove((uint)rowIndex);
+            _rowCache.Remove(rowIndex);
         }
     }
 
     public void Delete(ExcelRow row)
     {
         ArgumentNullException.ThrowIfNull(row);
-        Delete((int)row.RowIndex);
+        Delete(row.RowIndex);
     }
 
     public ExcelWorksheet Worksheet => _worksheet;
 
-    private readonly Dictionary<uint, ExcelRow> _rowCache = new Dictionary<uint, ExcelRow>();
+    private readonly Dictionary<int, ExcelRow> _rowCache = new Dictionary<int, ExcelRow>();
     private readonly ExcelWorksheet _worksheet;
 }

@@ -10,10 +10,18 @@ public sealed class ExcelCellReferencePart : ExcelFormulaPartBase
     public ExcelCellReferencePart(string value)
     {
         ArgumentNullException.ThrowIfNull(value);
-        CellReference = new ExcelCellReference(value);
+        Value = value;
     }
 
-    public override string? Value { get; }
+    public ExcelCellReferencePart(string value, ExcelWorksheet worksheet)
+    {
+        ArgumentNullException.ThrowIfNull(value);
+        ArgumentNullException.ThrowIfNull(worksheet);
+        CellReference = ExcelCellReference.GetExcelCellReference(value, worksheet);
+        Value = CellReference.ToString();
+    }
 
-    public ExcelCellReference CellReference { get; }
+    public override string Value { get; }
+
+    public ExcelCellReference? CellReference { get; }
 }

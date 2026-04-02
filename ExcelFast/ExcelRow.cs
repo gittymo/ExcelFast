@@ -8,11 +8,23 @@ public sealed class ExcelRow
     {
         _worksheet = worksheet ?? throw new ArgumentNullException(nameof(worksheet));
         _row = row ?? throw new ArgumentNullException(nameof(row));
-        _rowIndex = row.RowIndex ?? throw new InvalidOperationException("The row does not have a row index.");
+        uint cellRowIndex = row.RowIndex ?? throw new InvalidOperationException("The row does not have a row index.");
+        _rowIndex = (int)cellRowIndex;
         foreach (Cell cell in row.OfType<Cell>())
         {
-            _cells.Add(new ExcelCell(this, cell));
+            ExcelCell excelCell = new ExcelCell(this, cell);
+            _cells.Add(excelCell);
+            string normalizedReference = $"{excelCell.CellReference.ColumnName}{excelCell.CellReference.RowIndex}";
+            _worksheet._cellCache[normalizedReference] = excelCell;
         }
+    }
+
+    public void Delete() {
+        foreach (ExcelCell cell in _cells)
+        {
+            cell.Delete();
+        }
+        _worksheet._rows.Delete(RowIndex);
     }
 
     internal void Save()
@@ -34,26 +46,9 @@ public sealed class ExcelRow
         }
     }
 
-    private bool cellReferenceValid(string cellReference)
-    {
-        try
-        {
-            ExcelCellReference cellRef = new ExcelCellReference(cellReference);
-            if (cellRef.RowIndex == 0 || cellRef.RowIndex != RowIndex)
-            {
-                return false;
-            }
-            return true;
-        }
-        catch
-        {
-            return false;
-        }
-    }
-
     public ExcelWorksheet Worksheet => _worksheet;
 
-    public uint RowIndex => _rowIndex;
+    public int RowIndex => _rowIndex;
 
     public List<ExcelCell> Cells => _cells;
 
@@ -69,8 +64,8 @@ public sealed class ExcelRow
         // Unregister existing cell values before replacing the row content.
         foreach (ExcelCell existingCell in _cells)
         {
-            existingCell.Set(null);
             existingCell.Formula = null;
+            existingCell.Set(null);
         }
 
         _cells.Clear();
@@ -79,7 +74,7 @@ public sealed class ExcelRow
         foreach (ExcelCell sourceCell in sourceRow.Cells.OrderBy(c => c.CellReference.ColumnIndex))
         {
             string targetReference = $"{sourceCell.CellReference.ColumnName}{RowIndex}";
-            ExcelCell targetCell = new ExcelCell(this, targetReference);
+            ExcelCell targetCell = new ExcelCell(this, new Cell { CellReference = targetReference });
             targetCell.Set(sourceCell);
             _cells.Add(targetCell);
         }
@@ -105,7 +100,7 @@ public sealed class ExcelRow
         _isHidden = false;
     }
 
-    private readonly uint _rowIndex;
+    private readonly int _rowIndex;
     internal Row _row;
     internal ExcelWorksheet _worksheet;
     private bool _isHidden;
