@@ -20,10 +20,7 @@ public sealed class ExcelRow
     }
 
     public void Delete() {
-        foreach (ExcelCell cell in _cells)
-        {
-            cell.Delete();
-        }
+        _cells.ToList().ForEach(c => c.Delete());
         _worksheet._rows.Delete(RowIndex);
     }
 

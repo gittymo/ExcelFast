@@ -7,7 +7,7 @@ namespace ExcelFast;
 /// </summary>
 public sealed class ExcelFormulaFunctionPart : ExcelFormulaPartBase
 {
-    public ExcelFormulaFunctionPart(string functionName, string rawArguments)
+    public ExcelFormulaFunctionPart(string functionName, string rawArguments, ExcelWorksheet worksheet)
     {
         ArgumentNullException.ThrowIfNull(functionName);
         ArgumentNullException.ThrowIfNull(rawArguments);

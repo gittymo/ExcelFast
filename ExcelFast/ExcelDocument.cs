@@ -1,6 +1,7 @@
 ﻿namespace ExcelFast;
 
 using DocumentFormat.OpenXml.Packaging;
+using PdfSharp.Pdf;
 
 public sealed class ExcelDocument : IDisposable
 {
@@ -14,6 +15,19 @@ public sealed class ExcelDocument : IDisposable
     public ExcelWorksheets Worksheets => _worksheets;
 
     public ExcelSharedStrings SharedStrings => _sharedStrings;
+
+    public PdfDocument RenderPdf(ExcelPdfPageLayoutManifest manifest)
+    {
+        ArgumentNullException.ThrowIfNull(manifest);
+        return new ExcelPdfRenderer().Render(this, manifest);
+    }
+
+    public void SaveAsPdf(string filepath, ExcelPdfPageLayoutManifest manifest)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(filepath);
+        ArgumentNullException.ThrowIfNull(manifest);
+        new ExcelPdfRenderer().Save(this, filepath, manifest);
+    }
 
     private ExcelWorksheets _worksheets;
     private ExcelSharedStrings _sharedStrings;

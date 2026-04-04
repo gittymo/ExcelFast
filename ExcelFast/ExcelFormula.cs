@@ -29,7 +29,7 @@ public sealed class ExcelFormula
             } else
             {
                 _text = _cell._cell.CellFormula.Text;
-                _partsCache = string.IsNullOrWhiteSpace(_text) ? Array.Empty<ExcelFormulaPartBase>() : ParseParts(_text);
+                _partsCache = string.IsNullOrWhiteSpace(_text) ? Array.Empty<ExcelFormulaPartBase>() : ParseParts(_text, _cell.Worksheet);
             }
         }
     }
@@ -41,7 +41,7 @@ public sealed class ExcelFormula
         {
             if (string.Equals(value, _text, StringComparison.Ordinal)) return;
             _text = value;
-            _partsCache = string.IsNullOrWhiteSpace(_text) ? Array.Empty<ExcelFormulaPartBase>() : ParseParts(_text);
+            _partsCache = string.IsNullOrWhiteSpace(_text) ? Array.Empty<ExcelFormulaPartBase>() : ParseParts(_text, _cell.Worksheet);
             _formulaChanged = true;
         }
     }
@@ -68,7 +68,7 @@ public sealed class ExcelFormula
     ///   <item><see cref="ExcelFormulaOperatorPart"/> — <c>+</c>, <c>-</c>, <c>&lt;&gt;</c>, etc.</item>
     /// </list>
     /// </remarks>
-    public static IReadOnlyList<ExcelFormulaPartBase> ParseParts(string formula)
+    public static IReadOnlyList<ExcelFormulaPartBase> ParseParts(string formula, ExcelWorksheet worksheet)
     {
         ArgumentNullException.ThrowIfNull(formula);
 
@@ -116,7 +116,7 @@ public sealed class ExcelFormula
             // Identifier: cell reference, range, sheet-qualified reference, or function call
             if (char.IsLetter(c) || c == '$' || c == '\'')
             {
-                parts.Add(ScanIdentifier(formula, ref i));
+                parts.Add(ScanIdentifier(formula, ref i, worksheet));
                 continue;
             }
 
@@ -171,7 +171,7 @@ public sealed class ExcelFormula
     }
 
     // Scans a cell reference, range, sheet-qualified reference, or function call.
-    private static ExcelFormulaPartBase ScanIdentifier(string formula, ref int i)
+    private static ExcelFormulaPartBase ScanIdentifier(string formula, ref int i, ExcelWorksheet worksheet)
     {
         int start = i;
 
@@ -215,7 +215,7 @@ public sealed class ExcelFormula
             }
 
             string rawArgs = argsStart < i - 1 ? formula[argsStart..(i - 1)] : string.Empty;
-            return new ExcelFormulaFunctionPart(identifier, rawArgs);
+            return new ExcelFormulaFunctionPart(identifier, rawArgs, worksheet);
         }
 
         return identifier.Contains(':', StringComparison.Ordinal)

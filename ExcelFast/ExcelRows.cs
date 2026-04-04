@@ -85,6 +85,8 @@ public sealed class ExcelRows
 
     public ExcelWorksheet Worksheet => _worksheet;
 
+    internal IEnumerable<ExcelRow> Ordered => _rowCache.Values.OrderBy(r => r.RowIndex);
+
     private readonly Dictionary<int, ExcelRow> _rowCache = new Dictionary<int, ExcelRow>();
     private readonly ExcelWorksheet _worksheet;
 }
