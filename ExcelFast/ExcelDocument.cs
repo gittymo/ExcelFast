@@ -29,7 +29,7 @@ public sealed class ExcelDocument : IExcelCellListener, IDisposable
         new ExcelPdfRenderer().Save(this, filepath, manifest);
     }
 
-    private ExcelWorksheets _worksheets;
+    internal ExcelWorksheets _worksheets = null!;
     private ExcelSharedStrings _sharedStrings;
     internal SpreadsheetDocument _spreadsheetDocument;
 

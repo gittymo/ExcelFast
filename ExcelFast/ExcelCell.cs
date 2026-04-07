@@ -1,5 +1,7 @@
 namespace ExcelFast;
 
+using static FastExpressionParser.FastExpressionParser;
+
 using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -39,15 +41,30 @@ public sealed class ExcelCell
 
     public string? Value
     {
-        get => _value;
+        get
+        {
+            if (!string.IsNullOrWhiteSpace(_formula?.Text))
+            {
+                _formula.Recalculate();
+            }
+
+            return _value;
+        }
         set => Set(value);
     }
 
     public void Set(object? value)
     {
-        if (!string.IsNullOrWhiteSpace(_formula?.Text))
+        if (value is ExcelFormula formula)
         {
-            throw new InvalidOperationException("Cannot set the value of a cell that has a formula. Clear the formula first.");
+            SetFormulaObject(formula);
+            return;
+        }
+
+        if (value is string formulaText && IsFormulaText(formulaText))
+        {
+            Formula = formulaText;
+            return;
         }
 
         if (value is ExcelCell sourceCell)
@@ -56,28 +73,26 @@ public sealed class ExcelCell
             return;
         }
 
-        string? textValue = value switch
+        if (!string.IsNullOrWhiteSpace(_formula?.Text))
         {
-            null => null,
-            IFormattable formattable => formattable.ToString(null, CultureInfo.InvariantCulture),
-            _ => value.ToString()
-        };
-
-        // Trigger listeners with a CellValueChanged event if the value is changing.
-        if (textValue != _value)
-        {
-            _value = textValue;
-            foreach (IExcelCellListener listener in _listeners) {
-                listener.CellValueChanged(this);
-            }
+            SetFormulaObject(null);
         }
+
+        SetStoredValue(ConvertToTextValue(value));
+    }
+
+    internal void SetCalculatedValue(object? value)
+    {
+        SetStoredValue(ConvertToTextValue(value));
     }
 
     public T? Get<T>()
     {
+        string? currentValue = Value;
+
         if (typeof(T) == typeof(string))
         {
-            return (T?)(object?)_value;
+            return (T?)(object?)currentValue;
         }
 
         if (typeof(T) == typeof(ExcelCell))
@@ -85,30 +100,29 @@ public sealed class ExcelCell
             return (T?)(object?)this;
         }
 
-        if (string.IsNullOrWhiteSpace(_value))
+        if (string.IsNullOrWhiteSpace(currentValue))
         {
             return default;
         }
 
         object converted = typeof(T) switch
         {
-            var t when t == typeof(double) => double.Parse(_value, NumberStyles.Any, CultureInfo.InvariantCulture),
-            var t when t == typeof(float) => float.Parse(_value, NumberStyles.Any, CultureInfo.InvariantCulture),
-            var t when t == typeof(decimal) => decimal.Parse(_value, NumberStyles.Any, CultureInfo.InvariantCulture),
-            _ => Convert.ChangeType(_value, typeof(T), CultureInfo.InvariantCulture)
+            var t when t == typeof(double) => double.Parse(currentValue, NumberStyles.Any, CultureInfo.InvariantCulture),
+            var t when t == typeof(float) => float.Parse(currentValue, NumberStyles.Any, CultureInfo.InvariantCulture),
+            var t when t == typeof(decimal) => decimal.Parse(currentValue, NumberStyles.Any, CultureInfo.InvariantCulture),
+            _ => Convert.ChangeType(currentValue, typeof(T), CultureInfo.InvariantCulture)
         };
 
         return (T)converted;
     }
 
-    public ExcelFormula? Formula {
-        get => _formula;
-        set
-        {
-            if (value == _formula) return;
-            _formula = value;
-        }
+    public string? Formula
+    {
+        get => _formula?.Text;
+        set => SetFormulaText(value);
     }
+
+    internal ExcelFormula? FormulaObject => _formula;
 
     public void Delete()
     {
@@ -221,14 +235,14 @@ public sealed class ExcelCell
         // Copy the value from the source cell to this cell.
         Value = sourceCell.Value;
 
-        if (string.IsNullOrWhiteSpace(sourceCell.Formula?.Text))
+        if (string.IsNullOrWhiteSpace(sourceCell.Formula))
         {
             Formula = null;
             return;
         }
 
         string remappedFormula = RemapFormulaReferences(
-            sourceCell.Formula!.Text!,
+            sourceCell.Formula!,
             sourceCell.CellReference,
             CellReference);
 
@@ -237,25 +251,26 @@ public sealed class ExcelCell
             Text = remappedFormula
         };
 
-        Formula = formula;
+        SetFormulaObject(formula);
     }
 
     public static implicit operator double(ExcelCell cell)
     {
         ArgumentNullException.ThrowIfNull(cell);
 
-        if (string.IsNullOrWhiteSpace(cell._value))
+        string? currentValue = cell.Value;
+        if (string.IsNullOrWhiteSpace(currentValue))
         {
             return 0d;
         }
 
-        return double.Parse(cell._value, NumberStyles.Any, CultureInfo.InvariantCulture);
+        return double.Parse(currentValue, NumberStyles.Any, CultureInfo.InvariantCulture);
     }
 
     public static implicit operator string?(ExcelCell cell)
     {
         ArgumentNullException.ThrowIfNull(cell);
-        return cell._value;
+        return cell.Value;
     }
 
     public void AddExcelCellListener(IExcelCellListener listener)
@@ -267,7 +282,74 @@ public sealed class ExcelCell
         }
     }
 
+    public void RemoveExcelCellListener(IExcelCellListener listener)
+    {
+        ArgumentNullException.ThrowIfNull(listener);
+        _listeners.Remove(listener);
+    }
+
     public int SharedStringIndex => _sharedStringIndex ?? -1;
+
+    private void SetStoredValue(string? textValue)
+    {
+        if (textValue == _value)
+        {
+            return;
+        }
+
+        _value = textValue;
+        foreach (IExcelCellListener listener in _listeners)
+        {
+            listener.CellValueChanged(this);
+        }
+    }
+
+    private void SetFormulaText(string? formulaText)
+    {
+        if (string.IsNullOrWhiteSpace(formulaText))
+        {
+            SetFormulaObject(null);
+            return;
+        }
+
+        string normalizedFormulaText = formulaText.TrimStart().StartsWith("=", StringComparison.Ordinal)
+            ? formulaText
+            : "=" + formulaText;
+
+        _formula ??= new ExcelFormula(this);
+        _formula.Text = normalizedFormulaText;
+    }
+
+    private void SetFormulaObject(ExcelFormula? formula)
+    {
+        if (ReferenceEquals(formula, _formula))
+        {
+            return;
+        }
+
+        _formula?.Detach();
+        _formula = formula;
+
+        if (!string.IsNullOrWhiteSpace(_formula?.Text))
+        {
+            _formula.Recalculate(refreshDependencies: true);
+        }
+    }
+
+    private static string? ConvertToTextValue(object? value)
+    {
+        return value switch
+        {
+            null => null,
+            IFormattable formattable => formattable.ToString(null, CultureInfo.InvariantCulture),
+            _ => value.ToString()
+        };
+    }
+
+    private static bool IsFormulaText(string value)
+    {
+        return !string.IsNullOrWhiteSpace(value) && value.TrimStart().StartsWith("=", StringComparison.Ordinal);
+    }
 
     private static string RemapFormulaReferences(string formula, ExcelCellReference source, ExcelCellReference target)
     {

@@ -1,6 +1,5 @@
 using System.Text;
 using System.Text.RegularExpressions;
-using DocumentFormat.OpenXml.Presentation;
 
 namespace ExcelFast;
 
@@ -11,14 +10,15 @@ public sealed class ExcelCellReference
 
     public ExcelCellReference(ExcelCell? cell = null)
     {
-        Cell = cell ?? throw new ArgumentNullException(nameof(cell));
-        Match match = cellRefRegex.Match(cell._cell!.CellReference!);
+        ExcelCell resolvedCell = cell ?? throw new ArgumentNullException(nameof(cell));
+        _worksheet = resolvedCell.Worksheet;
+        Match match = cellRefRegex.Match(resolvedCell._cell!.CellReference!);
         if (!match.Success)
         {
             throw new ArgumentException($"Invalid cell reference: '{cell._cell!.CellReference!}'.", nameof(cell));
         }
 
-        string parsedSheetName = match.Groups["sheet"].Value;
+        string? parsedSheetName = NormalizeSheetName(match.Groups["sheet"].Value);
         SheetName = string.IsNullOrWhiteSpace(parsedSheetName) ? null : parsedSheetName;
         ColumnName = match.Groups["column"].Value;
         ColumnIndex = ColumnIndexFromName(ColumnName);
@@ -49,11 +49,12 @@ public sealed class ExcelCellReference
 
         string columnName = match.Groups["column"].Value;
         int rowIndex = int.Parse(match.Groups["row"].Value);
-        string parsedSheetName = match.Groups["sheet"].Value;
-        string sheetName = string.IsNullOrWhiteSpace(parsedSheetName) ? worksheet.Name : parsedSheetName;
+        string? parsedSheetName = NormalizeSheetName(match.Groups["sheet"].Value);
+        string sheetName = string.IsNullOrWhiteSpace(parsedSheetName) ? worksheet.Name : parsedSheetName!;
 
-        worksheet = worksheet.Document.Worksheets[sheetName] ?? 
-            throw new ArgumentException($"Worksheet '{sheetName}' not found in the document.", nameof(worksheet));
+        ExcelWorksheet targetWorksheet = string.Equals(sheetName, worksheet.Name, StringComparison.OrdinalIgnoreCase)
+            ? worksheet
+            : worksheet.Document.Worksheets[sheetName];
 
         if (rowIndex < 1 || rowIndex > MaxExcelRows)
         {
@@ -66,8 +67,24 @@ public sealed class ExcelCellReference
             throw new ArgumentOutOfRangeException(nameof(cellReference), $"Column index must be between 1 and {MaxExcelColumns}.");
         }
 
-        ExcelCell cell = worksheet.GetOrCreateCell(columnIndex, rowIndex);
+        ExcelCell cell = targetWorksheet.GetOrCreateCell(columnIndex, rowIndex);
         return new ExcelCellReference(cell);
+    }
+
+    private static string? NormalizeSheetName(string? sheetName)
+    {
+        if (string.IsNullOrWhiteSpace(sheetName))
+        {
+            return null;
+        }
+
+        string normalized = sheetName.Trim();
+        if (normalized.Length >= 2 && normalized[0] == '\'' && normalized[^1] == '\'')
+        {
+            normalized = normalized[1..^1].Replace("''", "'");
+        }
+
+        return normalized;
     }
 
     public static string ColumnNameFromIndex(int columnIndex)
@@ -160,7 +177,7 @@ public sealed class ExcelCellReference
         return HashCode.Combine(ColumnName, RowIndex, SheetName?.ToUpperInvariant());
     }
 
-    public string? Value => Cell?.Value?.ToString();
+    public string? Value => Cell.Value?.ToString();
     public string? SheetName { get; private set; }
     public string ColumnName { get; }
     public int ColumnIndex { get; }
@@ -168,7 +185,19 @@ public sealed class ExcelCellReference
     public bool StaticRow { get; }
     public bool StaticColumn { get; }
 
-    public ExcelCell Cell { get; }
+    public ExcelCell Cell => ResolveWorksheet().GetOrCreateCell(ColumnIndex, RowIndex);
+
+    private ExcelWorksheet ResolveWorksheet()
+    {
+        if (string.IsNullOrWhiteSpace(SheetName) || string.Equals(SheetName, _worksheet.Name, StringComparison.OrdinalIgnoreCase))
+        {
+            return _worksheet;
+        }
+
+        return _worksheet.Document.Worksheets[SheetName!];
+    }
+
+    private readonly ExcelWorksheet _worksheet;
 
     private static readonly Regex cellRefRegex = new Regex(@"^(?:(?<sheet>[^!]+)!)?(?<statcol>\$)?(?<column>[A-Z]+)(?<statrow>\$)?(?<row>\d+)$", RegexOptions.IgnoreCase);
 }

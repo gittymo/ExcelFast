@@ -18,6 +18,8 @@ public sealed class ExcelFormulaStringConstantPart : ExcelFormulaPartBase
     /// <remarks>Returns the unquoted string content.</remarks>
     public override string Value { get; }
 
+    public override string Text => Value;
+
     /// <summary>
     /// The value wrapped in double-quotes with internal double-quotes escaped
     /// using the Excel convention (<c>""</c>), ready for use in a formula string.

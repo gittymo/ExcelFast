@@ -7,6 +7,7 @@ document.Worksheets["Sheet1"]["B5"] = "Boobies!";
 document.Worksheets["Sheet1"][6] = document.Worksheets["Sheet1"][5];
 document.Worksheets["Sheet1"]["B1:C3"] = "Range Value";
 document.Worksheets["Sheet1"][5].Delete();
+document.Worksheets["Sheet1"]["B5"].Formula = "MAX(A3*2,50)";
 ExcelWorksheet sheet2;
 if (!document.Worksheets.Any(ws => ws.Name == "Sheet2"))
 {

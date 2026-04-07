@@ -5,3 +5,5 @@ ExcelFast/obj/
 ExcelFastDemo/bin/
 ExcelFastDemo/obj/
 test.xlsx
+test.pdf
+out/

@@ -15,6 +15,7 @@ public sealed class ExcelWorksheets
         _sheets = _workbookPart.Workbook?.Sheets ?? 
             throw new InvalidOperationException("The workbook does not contain any sheets.");
         _document = document;
+        _document._worksheets = this;
 
         // Create an ExcelWorksheet for each sheet in the workbook and store it in the dictionary.
         // NOTE: Sheets that do not have a valid Id or Name are skipped, as they cannot be accessed or identified.

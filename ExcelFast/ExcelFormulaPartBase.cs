@@ -11,7 +11,9 @@ public abstract class ExcelFormulaPartBase
     /// For string constants this is the unquoted content; for all other parts it is
     /// the raw formula text (e.g. "3.14", "A1", "SUM(A1:A10)", "+").
     /// </summary>
-    public abstract string? Value { get; }
+    public abstract dynamic? Value { get; }
+
+    public abstract string? Text { get; }
 
     public override string ToString() => Value ?? string.Empty;
 }

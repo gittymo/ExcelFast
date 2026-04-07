@@ -13,4 +13,6 @@ public sealed class ExcelFormulaNumberConstantPart : ExcelFormulaPartBase
     }
 
     public override string Value { get; }
+
+    public override string Text => Value;
 }

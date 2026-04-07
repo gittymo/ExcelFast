@@ -3,34 +3,38 @@ namespace ExcelFast;
 using System.Text;
 using DocumentFormat.OpenXml.Spreadsheet;
 
-public sealed class ExcelFormula
+public sealed class ExcelFormula : IExcelCellListener
 {
     public ExcelFormula(ExcelCell cell)
     {
         _cell = cell ?? throw new ArgumentNullException(nameof(cell));
 
-        // We need to get the cell formula from the underlying OpenXML cell.
         if (_cell._cell?.CellFormula != null)
         {
-            // We need to determine if the cell is using a shared formula, and if so, we need to get the formula from the master cell of the shared formula group.
             if (_cell._cell.CellFormula.SharedIndex != null)
             {
-                // Get the master cell for the shared formula group based on the SharedIndex value in the cell formula.
                 Cell? masterCell = _cell.Worksheet._sheetData.Descendants<Cell>()
-                    .FirstOrDefault(c => c.CellFormula != null && c.CellFormula.SharedIndex != null && c.CellFormula.SharedIndex.Value == _cell._cell.CellFormula.SharedIndex.Value);
-                if (masterCell != null)
-                {
-                    _text = masterCell.CellFormula!.Text;
-                }
-                else
+                    .FirstOrDefault(c => c.CellFormula != null
+                        && c.CellFormula.SharedIndex != null
+                        && c.CellFormula.SharedIndex.Value == _cell._cell.CellFormula.SharedIndex.Value);
+
+                if (masterCell == null)
                 {
                     throw new InvalidOperationException($"The cell '{_cell.CellReference}' is using a shared formula with SharedIndex '{_cell._cell.CellFormula.SharedIndex.Value}' but no master cell was found for that shared formula group.");
                 }
-            } else
+
+                _text = masterCell.CellFormula!.Text;
+            }
+            else
             {
                 _text = _cell._cell.CellFormula.Text;
-                _partsCache = string.IsNullOrWhiteSpace(_text) ? Array.Empty<ExcelFormulaPartBase>() : ParseParts(_text, _cell.Worksheet);
             }
+
+            _partsCache = string.IsNullOrWhiteSpace(_text)
+                ? Array.Empty<ExcelFormulaPartBase>()
+                : ParseParts(_text, _cell.Worksheet);
+
+            _formulaChanged = true;
         }
     }
 
@@ -39,17 +43,145 @@ public sealed class ExcelFormula
         get => _text;
         set
         {
-            if (string.Equals(value, _text, StringComparison.Ordinal)) return;
+            if (string.Equals(value, _text, StringComparison.Ordinal))
+            {
+                return;
+            }
+
             _text = value;
-            _partsCache = string.IsNullOrWhiteSpace(_text) ? Array.Empty<ExcelFormulaPartBase>() : ParseParts(_text, _cell.Worksheet);
+            _partsCache = string.IsNullOrWhiteSpace(_text)
+                ? Array.Empty<ExcelFormulaPartBase>()
+                : ParseParts(_text, _cell.Worksheet);
+
             _formulaChanged = true;
+            Recalculate(refreshDependencies: true);
         }
+    }
+
+    public string? Value => string.IsNullOrWhiteSpace(_text) ? null : Recalculate();
+
+    public IReadOnlyList<ExcelFormulaPartBase> Parts => _partsCache ??=
+        string.IsNullOrWhiteSpace(_text)
+            ? Array.Empty<ExcelFormulaPartBase>()
+            : ParseParts(_text, _cell.Worksheet);
+
+    public string? Recalculate(bool refreshDependencies = false)
+    {
+        if (string.IsNullOrWhiteSpace(_text))
+        {
+            _formulaChanged = false;
+            _cell.SetCalculatedValue(null);
+            return null;
+        }
+
+        if (refreshDependencies || _formulaChanged || _cellDependencies.Count == 0)
+        {
+            UpdateCellDependencies();
+        }
+
+        if (_isEvaluating)
+        {
+            return _cell._value ?? "#CIRC!";
+        }
+
+        try
+        {
+            _isEvaluating = true;
+            string evaluatedValue = ExcelFormulaFunctionPart.EvaluateFormulaParts(Parts);
+            _cell.SetCalculatedValue(evaluatedValue);
+            _formulaChanged = false;
+            return evaluatedValue;
+        }
+        finally
+        {
+            _isEvaluating = false;
+        }
+    }
+
+    internal void Detach()
+    {
+        foreach (ExcelCell dependency in _cellDependencies)
+        {
+            dependency.RemoveExcelCellListener(this);
+        }
+
+        _cellDependencies.Clear();
     }
 
     private void UpdateCellDependencies()
     {
-        if (!_formulaChanged) return;
-        if (string.IsNullOrWhiteSpace(_text)) return;
+        foreach (ExcelCell dependency in _cellDependencies)
+        {
+            dependency.RemoveExcelCellListener(this);
+        }
+
+        _cellDependencies.Clear();
+
+        if (string.IsNullOrWhiteSpace(_text))
+        {
+            return;
+        }
+
+        HashSet<ExcelCell> dependencies = new();
+        CollectDependencies(Parts, dependencies);
+        dependencies.Remove(_cell);
+
+        _cellDependencies = dependencies.ToList();
+        foreach (ExcelCell dependency in _cellDependencies)
+        {
+            dependency.AddExcelCellListener(this);
+        }
+    }
+
+    private static void CollectDependencies(IEnumerable<ExcelFormulaPartBase> parts, HashSet<ExcelCell> dependencies)
+    {
+        foreach (ExcelFormulaPartBase part in parts)
+        {
+            switch (part)
+            {
+                case ExcelCellReferencePart { CellReference: not null } cellReferencePart:
+                    dependencies.Add(cellReferencePart.CellReference.Cell);
+                    break;
+
+                case ExcelCellRangeReferencePart { Value: not null } rangeReferencePart:
+                    foreach (ExcelCell cell in EnumerateCells(rangeReferencePart.Value))
+                    {
+                        dependencies.Add(cell);
+                    }
+                    break;
+
+                case ICompositeExcelFormulaPart compositePart:
+                    CollectDependencies(compositePart.Parts, dependencies);
+                    break;
+            }
+        }
+    }
+
+    private static IEnumerable<ExcelCell> EnumerateCells(ExcelCellRangeReference range)
+    {
+        ExcelWorksheet worksheet = range.StartReference.Cell.Worksheet;
+        for (int rowIndex = range.StartReference.RowIndex; rowIndex <= range.EndReference.RowIndex; rowIndex++)
+        {
+            for (int columnIndex = range.StartReference.ColumnIndex; columnIndex <= range.EndReference.ColumnIndex; columnIndex++)
+            {
+                yield return worksheet.GetOrCreateCell(columnIndex, rowIndex);
+            }
+        }
+    }
+
+    public void CellValueChanged(ExcelCell cell)
+    {
+        Recalculate();
+    }
+
+    public void CellDeleted(ExcelCell cell)
+    {
+        Recalculate(refreshDependencies: true);
+    }
+
+    public void CellAdded(ExcelCell cell)
+    {
+        Recalculate(refreshDependencies: true);
     }
 
     /// <summary>
@@ -75,7 +207,6 @@ public sealed class ExcelFormula
         var parts = new List<ExcelFormulaPartBase>();
         int i = 0;
 
-        // Consume optional leading '='
         if (i < formula.Length && formula[i] == '=') i++;
 
         while (i < formula.Length)
@@ -84,18 +215,17 @@ public sealed class ExcelFormula
 
             if (char.IsWhiteSpace(c)) { i++; continue; }
 
-            // String constant: "text" with doubled-quote escape ("" → ")
             if (c == '"')
             {
-                i++; // skip opening "
+                i++;
                 var sb = new StringBuilder();
                 while (i < formula.Length)
                 {
                     if (formula[i] == '"')
                     {
                         i++;
-                        if (i < formula.Length && formula[i] == '"') { sb.Append('"'); i++; } // escaped "
-                        else break; // closing "
+                        if (i < formula.Length && formula[i] == '"') { sb.Append('"'); i++; }
+                        else break;
                     }
                     else
                     {
@@ -106,21 +236,18 @@ public sealed class ExcelFormula
                 continue;
             }
 
-            // Number: digit, or a decimal point followed by a digit
             if (char.IsDigit(c) || (c == '.' && i + 1 < formula.Length && char.IsDigit(formula[i + 1])))
             {
                 parts.Add(ScanNumber(formula, ref i));
                 continue;
             }
 
-            // Identifier: cell reference, range, sheet-qualified reference, or function call
             if (char.IsLetter(c) || c == '$' || c == '\'')
             {
                 parts.Add(ScanIdentifier(formula, ref i, worksheet));
                 continue;
             }
 
-            // Two-character operators: <>, <=, >=
             if (i + 1 < formula.Length)
             {
                 string twoChar = formula.Substring(i, 2);
@@ -132,7 +259,6 @@ public sealed class ExcelFormula
                 }
             }
 
-            // Single-character operators and punctuation
             if ("+-*/^&=<>(),".IndexOf(c) >= 0)
             {
                 parts.Add(new ExcelFormulaOperatorPart(c.ToString()));
@@ -140,14 +266,12 @@ public sealed class ExcelFormula
                 continue;
             }
 
-            // Unknown character — skip
             i++;
         }
 
         return parts.AsReadOnly();
     }
 
-    // Scans a numeric literal (integer, decimal, scientific notation).
     private static ExcelFormulaNumberConstantPart ScanNumber(string formula, ref int i)
     {
         int start = i;
@@ -170,27 +294,23 @@ public sealed class ExcelFormula
         return new ExcelFormulaNumberConstantPart(formula[start..i]);
     }
 
-    // Scans a cell reference, range, sheet-qualified reference, or function call.
     private static ExcelFormulaPartBase ScanIdentifier(string formula, ref int i, ExcelWorksheet worksheet)
     {
         int start = i;
 
-        // Handle single-quoted sheet names: 'My Sheet'!A1
         if (formula[i] == '\'')
         {
-            i++; // opening '
+            i++;
             while (i < formula.Length && formula[i] != '\'') i++;
-            if (i < formula.Length) i++; // closing '
+            if (i < formula.Length) i++;
             if (i < formula.Length && formula[i] == '!') i++;
         }
 
-        // Consume letters, digits, $ (absolute refs), ! (sheet separator), : (ranges)
         while (i < formula.Length && (char.IsLetterOrDigit(formula[i]) || formula[i] == '$' || formula[i] == '!' || formula[i] == ':'))
             i++;
 
         string identifier = formula[start..i];
 
-        // A following '(' means this is a function call — scan to matching ')'
         if (i < formula.Length && formula[i] == '(')
         {
             int argsStart = i + 1;
@@ -200,7 +320,7 @@ public sealed class ExcelFormula
             {
                 char ch = formula[i];
 
-                if (ch == '"') // skip over string literals inside args
+                if (ch == '"')
                 {
                     i++;
                     while (i < formula.Length)
@@ -218,14 +338,28 @@ public sealed class ExcelFormula
             return new ExcelFormulaFunctionPart(identifier, rawArgs, worksheet);
         }
 
-        return identifier.Contains(':', StringComparison.Ordinal)
-            ? new ExcelCellRangeReferencePart(identifier)
-            : new ExcelCellReferencePart(identifier);
+        if (string.Equals(identifier, "TRUE", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(identifier, "FALSE", StringComparison.OrdinalIgnoreCase))
+        {
+            return new ExcelFormulaStringConstantPart(identifier.ToUpperInvariant());
+        }
+
+        try
+        {
+            return identifier.Contains(':', StringComparison.Ordinal)
+                ? new ExcelCellRangeReferencePart(identifier, worksheet)
+                : new ExcelCellReferencePart(identifier, worksheet);
+        }
+        catch (ArgumentException)
+        {
+            return new ExcelFormulaStringConstantPart(identifier);
+        }
     }
 
-    internal bool _formulaChanged = false;
+    internal bool _formulaChanged;
+    private bool _isEvaluating;
     private string? _text;
     private readonly ExcelCell _cell;
     private IReadOnlyList<ExcelFormulaPartBase>? _partsCache;
-    private List<ExcelCell> _cellDependencies = new List<ExcelCell>();
+    private List<ExcelCell> _cellDependencies = new();
 }

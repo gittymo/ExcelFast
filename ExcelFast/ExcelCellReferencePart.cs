@@ -7,21 +7,17 @@ namespace ExcelFast;
 /// </summary>
 public sealed class ExcelCellReferencePart : ExcelFormulaPartBase
 {
-    public ExcelCellReferencePart(string value)
-    {
-        ArgumentNullException.ThrowIfNull(value);
-        Value = value;
-    }
-
     public ExcelCellReferencePart(string value, ExcelWorksheet worksheet)
     {
         ArgumentNullException.ThrowIfNull(value);
         ArgumentNullException.ThrowIfNull(worksheet);
         CellReference = ExcelCellReference.GetExcelCellReference(value, worksheet);
-        Value = CellReference.ToString();
+        Text = CellReference.ToString();
     }
 
-    public override string Value { get; }
+    public override string? Value => CellReference?.Value;
+
+    public override string? Text { get; }
 
     public ExcelCellReference? CellReference { get; }
 }

@@ -16,4 +16,6 @@ public sealed class ExcelFormulaOperatorPart : ExcelFormulaPartBase
     }
 
     public override string Value { get; }
+
+    public override string Text => Value;
 }
