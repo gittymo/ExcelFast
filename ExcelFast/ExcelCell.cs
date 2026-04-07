@@ -13,16 +13,23 @@ public sealed class ExcelCell
         _row = row ?? throw new ArgumentNullException(nameof(row));
         _cell = cell ?? throw new ArgumentNullException(nameof(cell));
         _cellReference = new ExcelCellReference(this);
-        (_value, _sharedStringIndex) = _row.Worksheet.Document.SharedStrings.RegisterValue(this);
         _formula = cell.CellFormula != null ? new ExcelFormula(this) : null;
+        InitializeFromOpenXmlCell();
 
-        // If this cell is within an existing range reference in the worksheet, we need to add it to the list of cells in that range reference so that it can be properly updated if the range reference is modified. We can do this by iterating through all the range references in the worksheet and checking if this cell is in any of the ranges, and if so, we can add it to the list of cells.
-        foreach (ExcelCellRangeReference range in _worksheet._rangeCache.Values)
+        // Add the row as a cell listener so that it can be notified if this cell is deleted.
+        AddExcelCellListener(_row);
+
+        // Add the worksheet as a cell listener so that it can update the cell values cache when the
+        // cell value changes or the cell is deleted.
+        AddExcelCellListener(_worksheet);
+
+        // Add the main document as a cell listener too, so that we can update the shared strings cache.
+        AddExcelCellListener(_worksheet.Document);
+
+        // Trigger the listeners with a CellAdded event.
+        foreach (IExcelCellListener listener in _listeners)
         {
-            if (range.IsInRange(this))
-            {
-                range.AddCell(this);
-            }
+            listener.CellAdded(this);
         }
     }
 
@@ -56,7 +63,14 @@ public sealed class ExcelCell
             _ => value.ToString()
         };
 
-        (_value, _sharedStringIndex) = _row.Worksheet.Document.SharedStrings.RegisterValue(this, textValue);
+        // Trigger listeners with a CellValueChanged event if the value is changing.
+        if (textValue != _value)
+        {
+            _value = textValue;
+            foreach (IExcelCellListener listener in _listeners) {
+                listener.CellValueChanged(this);
+            }
+        }
     }
 
     public T? Get<T>()
@@ -98,14 +112,8 @@ public sealed class ExcelCell
 
     public void Delete()
     {
-        _row.Cells.Remove(this);
-        _worksheet._cellCache.Remove($"{_cellReference.ColumnName}{_cellReference.RowIndex}");
-        // We also need to go through the cell range references in the worksheet and remove any references to this cell, since it is being deleted. We can do this by iterating through all the ranges in the worksheet and checking if this cell is in any of the ranges, and if so, we can remove it from the range.
-        foreach (ExcelCellRangeReference range in _worksheet._rangeCache.Values)        {
-            if (range.IsInRange(this))            {
-                range.RemoveCell(this);
-            }
-        }
+        // Inform all cell listeners that this cell is being deleted.
+        _listeners.ForEach(listener => listener.CellDeleted(this));
         _cell = null;
     }
 
@@ -155,11 +163,63 @@ public sealed class ExcelCell
         _sharedStringIndex = sharedStringIndex;
     }
 
+    private void InitializeFromOpenXmlCell()
+    {
+        if (_cell == null)
+        {
+            return;
+        }
+
+        string? rawValue = _cell.CellValue?.Text;
+        CellValues? dataType = _cell.DataType?.Value;
+
+        if (dataType == CellValues.SharedString)
+        {
+            if (int.TryParse(rawValue, NumberStyles.Integer, CultureInfo.InvariantCulture, out int sharedStringIndex))
+            {
+                _sharedStringIndex = sharedStringIndex;
+                if (sharedStringIndex >= 0 && sharedStringIndex < _worksheet.Document.SharedStrings.Entries.Count)
+                {
+                    _value = _worksheet.Document.SharedStrings.Entries.ElementAt(sharedStringIndex).Key;
+                    return;
+                }
+            }
+
+            _value = rawValue;
+            return;
+        }
+
+        if (dataType == CellValues.InlineString)
+        {
+            _value = _cell.InlineString?.InnerText ?? rawValue;
+            return;
+        }
+
+        if (dataType == CellValues.Boolean)
+        {
+            _value = rawValue switch
+            {
+                "0" => bool.FalseString,
+                "1" => bool.TrueString,
+                _ => rawValue
+            };
+            return;
+        }
+
+        _value = rawValue;
+    }
+
     private void CopyFromCell(ExcelCell sourceCell)
     {
         ArgumentNullException.ThrowIfNull(sourceCell);
 
-        (_value, _sharedStringIndex) = _row.Worksheet.Document.SharedStrings.RegisterValue(this, sourceCell._value);
+        // If the cell we are copying from is the same as the cell we are copying to, then we don't need to do anything.
+        if (sourceCell == this) {
+            return;
+        }
+
+        // Copy the value from the source cell to this cell.
+        Value = sourceCell.Value;
 
         if (string.IsNullOrWhiteSpace(sourceCell.Formula?.Text))
         {
@@ -197,6 +257,17 @@ public sealed class ExcelCell
         ArgumentNullException.ThrowIfNull(cell);
         return cell._value;
     }
+
+    public void AddExcelCellListener(IExcelCellListener listener)
+    {
+        ArgumentNullException.ThrowIfNull(listener);
+        if (!_listeners.Contains(listener))
+        {
+            _listeners.Add(listener);
+        }
+    }
+
+    public int SharedStringIndex => _sharedStringIndex ?? -1;
 
     private static string RemapFormulaReferences(string formula, ExcelCellReference source, ExcelCellReference target)
     {
@@ -330,4 +401,5 @@ public sealed class ExcelCell
     private int? _sharedStringIndex;
     private ExcelFormula? _formula;
     private ExcelWorksheet _worksheet;
+    private List<IExcelCellListener> _listeners = new List<IExcelCellListener>();
 }

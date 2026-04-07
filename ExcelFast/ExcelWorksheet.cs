@@ -4,7 +4,7 @@ using System.Linq;
 using DocumentFormat.OpenXml.Spreadsheet;
 using DocumentFormat.OpenXml.Packaging;
 
-public sealed class ExcelWorksheet
+public sealed class ExcelWorksheet : IExcelCellListener
 {
     public ExcelWorksheet(ExcelDocument doc, Sheet sheet, WorksheetPart worksheetPart)
     {
@@ -185,8 +185,6 @@ public sealed class ExcelWorksheet
         }
 
         ExcelCell newCell = new ExcelCell(row, new Cell { CellReference = normalizedReference });
-        row.Cells.Add(newCell);
-        _cellCache[normalizedReference] = newCell;
         return newCell;
     }
 
@@ -197,6 +195,55 @@ public sealed class ExcelWorksheet
         // Finally, save the worksheet itself to ensure all changes are persisted back to the underlying OpenXML objects.
         _worksheet.Save();
     }
+
+    public void CellValueChanged(ExcelCell cell)
+    {
+        // When a cell value changes, we need to update the cell value cache with the new value for that cell.
+        string normalizedReference = $"{cell.CellReference.ColumnName}{cell.CellReference.RowIndex}";
+        _cellValueCache[normalizedReference] = cell.Value;
+        _cellCache[normalizedReference] = cell;
+        // Update the cell range caches for any ranges that include this cell.
+        foreach (ExcelCellRangeReference range in _rangeCache.Values)
+        {
+            if (range.IsInRange(cell))
+            {
+                range.UpdateCellValue(cell);
+            }
+        }
+    }
+
+    public void CellDeleted(ExcelCell cell)
+    {
+        // When a cell is deleted, we need to remove it from the cell cache and set its value to null in the cell value cache.
+        string normalizedReference = $"{cell.CellReference.ColumnName}{cell.CellReference.RowIndex}";
+        _cellValueCache.Remove(normalizedReference);
+        _cellCache.Remove(normalizedReference);
+        // Update the cell range caches for any ranges that include this cell so that they can remove references to this cell.
+        foreach (ExcelCellRangeReference range in _rangeCache.Values)
+        {
+            if (range.IsInRange(cell))
+            {
+                range.RemoveCell(cell);
+            }
+        }
+    }
+
+    public void CellAdded(ExcelCell cell)
+    {
+        // When a cell is added, we need to add it to the cell cache and set its value in the cell value cache.
+        string normalizedReference = $"{cell.CellReference.ColumnName}{cell.CellReference.RowIndex}";
+        _cellValueCache[normalizedReference] = cell.Value;
+        _cellCache[normalizedReference] = cell;
+        // Update the cell range caches for any ranges that include this cell so that they can add references to this cell.
+        foreach (ExcelCellRangeReference range in _rangeCache.Values)
+        {
+            if (range.IsInRange(cell))
+            {
+                range.AddCell(cell);
+            }
+        }
+    }
+
     private string _name;
 
     internal readonly ExcelRows _rows;
@@ -206,6 +253,7 @@ public sealed class ExcelWorksheet
     internal Worksheet _worksheet;
     internal Sheet _sheet;
     internal SheetData _sheetData;
+    internal Dictionary<string, string?> _cellValueCache = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
     internal Dictionary <string, ExcelCell> _cellCache = new Dictionary<string, ExcelCell>(StringComparer.OrdinalIgnoreCase);
     internal Dictionary<string, ExcelCellRangeReference> _rangeCache = new Dictionary<string, ExcelCellRangeReference>(StringComparer.OrdinalIgnoreCase);
 }

@@ -18,7 +18,7 @@ public sealed class ExcelCellRangeReference
         // Next we want to create column-based lists of cells in the range for ease of access for functions like VLOOKUP. We iterate column by column, then row by row, to ensure that cells are created in the same order they would be if accessed via the indexer on ExcelWorksheet.
         for (int col = StartReference.ColumnIndex; col <= EndReference.ColumnIndex; col++)
         {
-            List<ExcelCell> cellsInColumn = new List<ExcelCell>();
+            List<ExcelCell?> cellsInColumn = new List<ExcelCell?>();
             for (int row = StartReference.RowIndex; row <= EndReference.RowIndex; row++)
             {
                 ExcelCell cell = startCell.Worksheet.GetOrCreateCell(col, row);
@@ -79,11 +79,12 @@ public sealed class ExcelCellRangeReference
 
     public void Set(dynamic value)
     {
-        foreach (List<ExcelCell?> columnCells in _cellsInRange)
+        for (int columnIndex = 0; columnIndex < _cellsInRange.Count; columnIndex++)
         {
-            foreach (ExcelCell? cell in columnCells)
+            List<ExcelCell?> columnCells = _cellsInRange[columnIndex];
+            for (int rowIndex = 0; rowIndex < columnCells.Count; rowIndex++)
             {
-                cell?.Set(value);
+                columnCells[rowIndex]?.Set(value);
             }
         }
     }
@@ -98,6 +99,24 @@ public sealed class ExcelCellRangeReference
                     if (ReferenceEquals(columnCells[i], cellToRemove))
                     {
                         columnCells[i] = null;
+                        return;
+                    }
+                }
+            }
+        }
+    }
+
+    public void UpdateCellValue(ExcelCell cellToUpdate)
+    {
+        if (IsInRange(cellToUpdate))
+        {
+            foreach (List<ExcelCell?> columnCells in _cellsInRange)
+            {
+                for (int i = 0; i < columnCells.Count; i++)
+                {
+                    if (ReferenceEquals(columnCells[i], cellToUpdate))
+                    {
+                        columnCells[i] = cellToUpdate;
                         return;
                     }
                 }

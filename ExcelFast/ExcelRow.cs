@@ -2,7 +2,7 @@ namespace ExcelFast;
 
 using DocumentFormat.OpenXml.Spreadsheet;
 
-public sealed class ExcelRow
+public sealed class ExcelRow : IExcelCellListener
 {
     public ExcelRow(ExcelWorksheet worksheet, Row row)
     {
@@ -13,9 +13,9 @@ public sealed class ExcelRow
         foreach (Cell cell in row.OfType<Cell>())
         {
             ExcelCell excelCell = new ExcelCell(this, cell);
-            _cells.Add(excelCell);
+            /* _cells.Add(excelCell);
             string normalizedReference = $"{excelCell.CellReference.ColumnName}{excelCell.CellReference.RowIndex}";
-            _worksheet._cellCache[normalizedReference] = excelCell;
+            _worksheet._cellCache[normalizedReference] = excelCell; */
         }
     }
 
@@ -41,6 +41,38 @@ public sealed class ExcelRow
             if (cell._value == null) continue; // If the cell value is null, we can skip adding it to the row since an empty cell in Excel is represented by the absence of a Cell element in the OpenXML.
             _row.AppendChild(cell._cell ?? throw new InvalidOperationException($"The cell with reference '{cell.CellReference}' does not have an underlying OpenXML Cell object."));
         }
+    }
+
+    public void CellValueChanged(ExcelCell cell)
+    {
+        // We're going to do nothing here.
+    }
+
+    public void CellDeleted(ExcelCell cell)
+    {
+        // If a cell in this row is deleted, we need to remove it from the Cells collection and also remove it from the underlying OpenXML Row object.
+        ExcelCell? cellToRemove = _cells.FirstOrDefault(c => c.CellReference.ColumnName.Equals(cell.CellReference.ColumnName, StringComparison.OrdinalIgnoreCase) && c.CellReference.RowIndex == cell.CellReference.RowIndex);
+        if (cellToRemove != null)
+        {
+            _cells.Remove(cellToRemove);
+        }
+    }
+
+    public void CellAdded(ExcelCell cell)
+    {
+        // If a cell is added to this row, we need to add it to the Cells collection and also add it to the underlying OpenXML Row object.
+        if (cell.Worksheet != _worksheet)
+        {
+            throw new InvalidOperationException("The cell being added does not belong to the same worksheet as this row.");
+        }
+
+        ExcelCell? existingCell = _cells.FirstOrDefault(c => c.CellReference.ColumnName.Equals(cell.CellReference.ColumnName, StringComparison.OrdinalIgnoreCase) && c.CellReference.RowIndex == cell.CellReference.RowIndex);
+        if (existingCell != null)
+        {
+            throw new InvalidOperationException($"A cell with reference '{cell.CellReference}' already exists in this row.");
+        }
+
+        _cells.Add(cell);
     }
 
     public ExcelWorksheet Worksheet => _worksheet;
@@ -73,7 +105,6 @@ public sealed class ExcelRow
             string targetReference = $"{sourceCell.CellReference.ColumnName}{RowIndex}";
             ExcelCell targetCell = new ExcelCell(this, new Cell { CellReference = targetReference });
             targetCell.Set(sourceCell);
-            _cells.Add(targetCell);
         }
     }
 

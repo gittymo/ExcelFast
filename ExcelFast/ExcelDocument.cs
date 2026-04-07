@@ -3,7 +3,7 @@
 using DocumentFormat.OpenXml.Packaging;
 using PdfSharp.Pdf;
 
-public sealed class ExcelDocument : IDisposable
+public sealed class ExcelDocument : IExcelCellListener, IDisposable
 {
     public ExcelDocument(string filepath)
     {
@@ -41,5 +41,26 @@ public sealed class ExcelDocument : IDisposable
         _worksheets.Save();
         // Dispose of the underlying SpreadsheetDocument to release any resources and save changes to the file.
         _spreadsheetDocument.Dispose();
+    }
+
+    public void CellDeleted(ExcelCell cell)
+    {
+        // Look in the shared strings cache to see if any of the strings have this cell as a dependency.
+        // If so, we need to remove this cell from the list.
+        _sharedStrings.CellDeleted(cell);
+    }
+
+    public void CellAdded(ExcelCell cell)
+    {
+        // Look in the shared strings cache to see if any of the strings have this cell as a dependency.
+        // If so, we need to add this cell to the list.
+        _sharedStrings.CellAdded(cell);
+    }
+
+    public void CellValueChanged(ExcelCell cell)
+    {
+        // Look in the shared strings cache to see if any of the strings have this cell as a dependency.
+        // If so, we need to update the value of this cell in the list of dependencies for that shared string.
+        _sharedStrings.CellValueChanged(cell);
     }
 }
